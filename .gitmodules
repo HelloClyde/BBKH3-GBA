@@ -1,0 +1,9 @@
+[submodule "third_party/gpsp"]
+	path = third_party/gpsp
+	url = https://github.com/libretro/gpsp.git
+[submodule "third_party/gnuboy"]
+	path = third_party/gnuboy
+	url = https://github.com/rofl0r/gnuboy.git
+[submodule "vendor/h3-sdk"]
+	path = vendor/h3-sdk
+	url = https://github.com/HelloClyde/BBKH3-SDK.git

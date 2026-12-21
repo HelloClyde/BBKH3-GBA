@@ -1,0 +1,46 @@
+name: Build H3 GameBoy
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 25
+    env:
+      PYTHONUTF8: '1'
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: true
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - name: Build, verify and package the native application
+        run: |
+          $ErrorActionPreference = 'Stop'
+          python -m pip install -r requirements.txt
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $bin = ./vendor/h3-sdk/scripts/setup-toolchain.ps1
+          python -B tools/build.py --toolchain "$bin"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          foreach ($test in 'make_test_rom', 'integer_lcd', 'mxu_row', 'smoke_bua') {
+            python -B "tests/$test.py"
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
+          python -B tools/package.py
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: BBKH3-GBA
+          path: build/artifacts/
+          if-no-files-found: error

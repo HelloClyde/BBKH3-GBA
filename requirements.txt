@@ -1,0 +1,1 @@
+-r vendor/h3-sdk/requirements-test.txt
