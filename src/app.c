@@ -29,10 +29,30 @@ static unsigned frames, total_frames, videos, video_errors;
 static unsigned video_callbacks, input_callbacks;
 extern uint32_t h1_wall_clock(void);
 static unsigned run_wall,run_tick,run_frame,delays,stalls;
+/* Sample calendar second boundaries because h3_ticks may stay at zero.
+ * Ignore the first partial second and discontinuous clock changes. */
+static unsigned edge_wall,edge_frame,slow_mode,pace_switches;
+static int variable_changed, profile_waiting;
+static void adapt_skip(unsigned now,unsigned frame){
+    if(!now || now==edge_wall)return;
+    if(edge_wall && now==edge_wall+1 && edge_frame){
+        unsigned fps=frame-edge_frame;
+        unsigned next=fps<52?1:fps>=60?0:slow_mode;
+        if(next!=slow_mode){
+            slow_mode=next;
+            variable_changed=1;
+            ++pace_switches;
+        }
+    }
+    edge_wall=now;
+    edge_frame=frame;
+}
 static void pacing_begin(unsigned tick)
 {
     run_wall=h1_wall_clock();run_tick=tick;run_frame=total_frames;
     delays=stalls=0;
+    edge_wall=run_wall;edge_frame=pace_switches=0;
+    if(slow_mode){slow_mode=0;variable_changed=1;}
 }
 static void pacing_report(void)
 {
@@ -41,8 +61,13 @@ static void pacing_report(void)
     h1_diag("PACE_V4 frames=%u wall_s=%u tick_ms=%u sleeps=%u stalled=%u polls=%u",
             total_frames-run_frame,h1_wall_clock()-run_wall,h3_ticks()-run_tick,
             delays,stalls,stats.polls);
+    extern void display_stats(void);
+    display_stats();
+    h1_diag("ADAPT_V7 slow=%u switches=%u",slow_mode,pace_switches);
+#ifdef H1_JIT
+    if(core==&gba_core)h1_jit_report();
+#endif
 }
-static int variable_changed, profile_waiting;
 typedef struct { unsigned frame,video,errors,ms; } heartbeat_record;
 static heartbeat_record heartbeats[8];
 static unsigned heartbeat_count,heartbeat_omitted;
@@ -96,7 +121,7 @@ static const char *option(const char *key)
         !strcmp(key, "gpsp_color_correction") || !strcmp(key, "gpsp_frame_mixing") ||
         !strcmp(key, "gpsp_sprlim")) return "disabled";
     if (!strcmp(key, "gpsp_frameskip")) return input.skip ? "fixed_interval" : "disabled";
-    if (!strcmp(key, "gpsp_frameskip_interval")) return input.skip == 2 ? "2" : "1";
+    if (!strcmp(key, "gpsp_frameskip_interval")) return (input.skip == 2 || (input.skip==1 && slow_mode)) ? "2" : "1";
     if (!strcmp(key, "gpsp_frameskip_threshold")) return "33";
     if (!strcmp(key, "gpsp_turbo_period")) return "4";
     return 0;
@@ -128,6 +153,7 @@ static bool environment(unsigned cmd, void *data)
 static void video_impl(const void *data, unsigned w, unsigned h, size_t pitch)
 {
     static uint16_t *last_buffer;
+    static unsigned last_controls;
     int trace = video_callbacks++ < 6 && h1_diag_is_verbose();
     if (trace) h1_diag("VIDEO_CB_BEGIN frame=%u data=%p width=%u height=%u pitch=%u", total_frames + 1, data, w, h, (unsigned)pitch);
     if (!data) { if (trace) h1_diag("VIDEO_CB_DUPLICATE"); return; }
@@ -141,14 +167,21 @@ static void video_impl(const void *data, unsigned w, unsigned h, size_t pitch)
         memset(buffer,0,480*272*sizeof(*buffer));
     if (input.scale>H1_SCALE_ASPECT)
         scale_frame_dimensions(buffer,data,pitch,input.scale,w,h);
-    pad_render(buffer,&input,w,h);
+    unsigned controls=input_buttons(&input) | input.flash | input.previous_flash;
+    extern unsigned pad_pause_active(const input_state *);
+    if(pad_pause_active(&input))controls|=1u<<16;
+    /* The integer overlay lives outside the core's pixel buffer. */
+    if(input.scale>H1_SCALE_ASPECT || input.scale_changed || !videos ||
+       last_buffer!=buffer || last_controls!=controls)
+        pad_render(buffer,&input,w,h);
+    last_controls=controls;
     h1_profile_video(scale_start-buffer_start,h1_profile_now()-scale_start);
     last_buffer=buffer;
     input.scale_changed=0;
     if (trace) h1_diag("VIDEO_SCALE_END");
-    unsigned controls=input_buttons(&input) | input.flash | input.previous_flash;
-    if(input.contacts[0].group || input.contacts[1].group)controls|=1u<<16;
-    if(h3_present_game(data,pitch,w,h,controls,input.scale))++video_errors;
+    if(h3_present_game(data,pitch,w,h,controls,input.scale)){
+        ++video_errors;last_buffer=NULL;
+    }
     input.previous_flash=input.flash;
     input.flash=0;
     if (!videos) h1_diag("FIRST_VIDEO frame=%u errors=%u",total_frames+1,video_errors);
@@ -210,7 +243,7 @@ int h1_app_main(void)
     h3_make_directory(GBA_DIRECTORY);
     h1_diag_init();
     pad_init();
-    h1_diag("INPUT_MODE source=GUIOS+6/313 version=6");
+    h1_diag("INPUT_MODE source=GUIOS+6/313 version=8");
 #ifdef H1_JIT
     h1_diag("APP_BEGIN platform=H3 diagnostics=1 core=JIT audio=optional rtc=auto input=GUIOS");
 #else
@@ -264,7 +297,7 @@ int h1_app_main(void)
         /* gpSP cannot serve paged ROM reads without at least one block. */
         extern unsigned gamepak_buffer_count;
         pick = (core != &gba_core || gamepak_buffer_count) && core->load(&game);
-        h1_diag("ROM_LOAD_END loaded=%d", pick);
+        h1_diag("ROM_LOAD_END loaded=%d cache_mib=%u", pick,core==&gba_core?gamepak_buffer_count:0);
 #ifdef H1_JIT
         if (core == &gba_core) h1_jit_report();
 #endif
@@ -315,14 +348,19 @@ int h1_app_main(void)
         rtc_saved_at=heartbeat_tick=h1_raw_tick_80hz();
         pacing_begin(start);
         h1_profile_start();
+        /* Batch gameplay diagnostics, including the first key/pen events.
+         * Flush at pause and exit, away from input and PCM delivery. */
+        if(!H1_TRACE)h1_diag_batch_begin();
         while (!h3_closing() && !input.exit_requested && !input.menu_requested) {
             uint32_t now;
             if (input.pause_requested) {
                 gba_audio_pause();h1_timer_stop();h1_profile_dump("pause");
                 pacing_report();
                 dump_heartbeats();
+                if(!H1_TRACE)h1_diag_batch_end();
                 int action=h1_pause_menu(&input,&config,core,path);
                 clear_input(0);
+                if(!H1_TRACE)h1_diag_batch_begin();
                 if (action) {
                     input.menu_requested=action==1;input.exit_requested=action==2;break;
                 }
@@ -358,6 +396,9 @@ int h1_app_main(void)
             uint32_t profile_core=h1_profile_now()-profile_start;
             h1_profile_push(HP_OTHER);
             ++frames; ++total_frames;
+            if(!H1_BENCHMARK && core==&gba_core && input.skip==1 && config.sound &&
+               ((total_frames-run_frame)&3u)==0)
+                adapt_skip(h1_wall_clock(),total_frames-run_frame);
             if (trace) h1_diag("FRAME_END n=%u video=%u errors=%u", total_frames, videos, video_errors);
             if (total_frames == 10) h1_diag_verbose(0);
 #if H1_TEST_FRAMES > 0
@@ -417,6 +458,8 @@ int h1_app_main(void)
             h1_profile_frame(profile_core,videos-profile_videos);
             if (trace) h1_diag("FRAME_WAIT_END n=%u", total_frames);
         }
+        pacing_report();
+        if(!H1_TRACE)h1_diag_batch_end();
         h1_diag("TIMER_STOP_BEGIN"); h1_timer_stop(); h1_diag("TIMER_STOP_END");
         gba_audio_close();h1_profile_dump("exit");
         dump_heartbeats();

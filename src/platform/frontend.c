@@ -60,7 +60,8 @@ void input_event(input_state *s, int pressed, int key)
 {
     int i, edge;
     if (key < 1 || key > 44) return;
-    edge = pressed && !s->held[key];
+    if (s->held[key] == (pressed != 0)) return;
+    edge = pressed;
     s->held[key] = pressed != 0;
     s->mask = 0;
     /* A key transition must preserve the other held buttons. */
@@ -83,21 +84,26 @@ void input_frame(input_state *s)
 void input_poll(input_state *s)
 {
     int code, key;
-    for (int n=0; n<48; ++n) {
+    for (int n=0; n<6; ++n) {
         h1_event_fetch(&code, &key);
         /* A tap can arrive and end between two presented frames. Keep
          * the new edges for game input and visual feedback separately. */
         unsigned before=s->mask | s->contacts[0].mask | s->contacts[1].mask;
         if (code==11 || code==12 || code==8) pad_poll(s,code);
         if (code == H1_EVENT_KEY_DOWN || code == H1_EVENT_KEY_UP)
+        {
+            int repeat=code==H1_EVENT_KEY_DOWN && key>0 && key<=44 && s->held[key];
+            if(repeat)break;
             input_event(s,code == H1_EVENT_KEY_DOWN,key);
+        }
         if (code==11 || code==H1_EVENT_KEY_DOWN) {
             unsigned down=(s->mask | s->contacts[0].mask | s->contacts[1].mask) & ~before;
             s->latched |= down;
             s->flash |= down;
         }
         if (h3_closing()) s->exit_requested=1;
-        if (code < 0 || code==11 || code==8) break;
+        /* A continuous MOVE stream must not starve the emulated CPU. */
+        if (code < 0 || code==11 || code==8 || code==12) break;
     }
 }
 /* Q8 interpolation on separated RGB565 lanes. Cache horizontal rows so

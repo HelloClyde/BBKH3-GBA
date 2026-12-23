@@ -31,12 +31,14 @@ for label,partial in [("h3_present",False),("h3_present_center",True)]:
     m.hook_add(UC_HOOK_BLOCK,capture,partial,begin=addr,end=addr)
 seen=[]
 for w,h in ((240,160),(160,144)):
-    for n,reuse in ((2,False),(2,True),(3,False),(2,False)):
+    for index,(n,reuse) in enumerate(((2,False),(2,True),(2,True),(2,True),(3,False),(3,False),(2,False))):
         pitch=2*w+16
         x,y=(800-n*w)//2,(480-n*h)//2
         rows=[]
         for j in range(h):
-            pixels=[((j*w+i+len(seen))*40503)&65535 for i in range(w)]
+            seed=1 if index in (1,2,3) else index
+            pixels=[((j*w+i+seed)*40503)&65535 for i in range(w)]
+            if index==3 and j==h-1:pixels[-1]^=1
             m.mem_write(src+j*pitch,struct.pack("<%dH"%w,*pixels)+bytes([255])*16)
             rows.extend([b"".join(words(rgb(p))*n for p in pixels)]*n)
         m.reg_write(UC_MIPS_REG_SP,sp)
@@ -45,5 +47,5 @@ for w,h in ((240,160),(160,144)):
         for i,arg in enumerate((src,pitch,w,h)):
             m.reg_write(UC_MIPS_REG_A0+i,arg)
         m.emu_start(syms["h3_present_game"],STOP,count=30000000)
-assert len(seen)==8
-print("PASS 8 LCD frames, every pixel, 2x/3x, padded source, partial and mode switch")
+assert len(seen)==14
+print("PASS 14 LCD frames, every pixel, 2x/3x, padded source, partial and mode switch")

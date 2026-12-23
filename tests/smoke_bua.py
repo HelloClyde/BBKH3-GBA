@@ -277,6 +277,12 @@ class System:
         if i==254:
             height,ptr=struct.unpack("<II",self.m.mem_read(self.m.reg_read(UC_MIPS_REG_SP)+16,8))
             assert a==42
+            if d<=160:
+                assert (b==0 or b+d==800) and c+height<=480
+                for j in range(height):
+                    assert self.m.mem_read(ptr+j*d*4,d*4)==self.m.mem_read(self.ptr+((c+j)*800+b)*4,d*4)
+                self.side_pixels=getattr(self,'side_pixels',0)+d*height
+                return 1
             self.box=(b,c,d,height,ptr)
             if d==800:
                 assert (b,c,height)==(0,0,480)
@@ -352,12 +358,13 @@ class System:
             assert self.stage==2 and self.frames>=16 and not self.handles and not self.audio_open
             assert self.draws==self.lcd_updates>=self.frames and not self.pending_frame
             assert self.partial>0
+            if not self.clipped:assert self.side_pixels>0
             save=self.files[self.name+".s0"]
             assert save[28]==0x5a and zlib.crc32(save[28:])==struct.unpack_from("<I",save,20)[0]
             assert self.name+".st1.s0" in self.files
             log=self.files[r"D:\GBA\h3gba.log"]
             assert b"LCD_V2 video=4" in log
-            assert (b"VIDEO_V6 mxu=1" in log)==(self.mx_rows>1)
+            assert (b"VIDEO_V8 mxu=1" in log)==(self.mx_rows>1)
             assert b"PACE_V4" in log and b"WAVE_V4 stereo=22050 step=5 level=17 set=0" in log
             assert self.volume_updates==2
             assert b"INPUT_V3" in log and b"KEY_V3 down=1 scan=102 mapped=26" in log

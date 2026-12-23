@@ -2,6 +2,7 @@
 #include "frontend.h"
 #include "diagnostics.h"
 #include <string.h>
+#include <libretro.h>
 
 /* Keep the H2 layout as a logical coordinate system for both rendering and touch. */
 static uint16_t logical[272][480] __attribute__((aligned(32)));
@@ -9,7 +10,7 @@ static uint32_t native[480][800];
 static uint32_t center[480*320] __attribute__((aligned(32)));
 static H3Label labels[32];
 static char storage[32][128];
-static unsigned count;
+static unsigned count,game_labels;
 uint16_t *h3_framebuffer(void){return &logical[0][0];}
 static inline uint32_t rgb(unsigned c){
     unsigned v=((c&0xf800)<<8)|((c&0x07e0)<<5)|((c&31)<<3);
@@ -106,26 +107,95 @@ static void overlay(unsigned y,unsigned left,unsigned right){
         if(color)native[y][x]=color==0xffff?0xffffff:rgb(color)+((native[y][x]>>1)&0x7f7f7f);
     }
 }
+/* Submit changed buttons on the same window DC before the center blit.
+ * Update native as well, since GUIOS can ask for a full repaint later. */
+/* The center buffer survives between 2x frames. Compare original pixels
+ * exactly (including the last column), never hashes or source addresses. */
+static uint32_t previous_rows[160][120];
+static int rows_valid;
+static unsigned reused,converted;
+void display_stats(void){
+    h1_diag("ROWS_V8 reused=%u converted=%u",reused,converted);
+}
+static int unchanged_row(const uint16_t *src,unsigned row,unsigned w){
+    if((uintptr_t)src&3)return 0;
+    const uint32_t *in=(const uint32_t *)src;
+    uint32_t *old=previous_rows[row];
+    if(rows_valid){
+        unsigned i=0;
+        for(;i<w/2;i+=4){
+            if((in[i]^old[i]) | (in[i+1]^old[i+1]) |
+               (in[i+2]^old[i+2]) | (in[i+3]^old[i+3]))break;
+        }
+        if(i==w/2)return 1;
+    }
+    memcpy(old,in,2*w);
+    return 0;
+}
+static unsigned dirty_keys;
+static uint32_t tile[160*160] __attribute__((aligned(32)));
+extern int __real_h3_put_box(unsigned,int,int,int,int,const uint32_t *);
+static void button_box(unsigned dc,unsigned x,unsigned y,unsigned w,unsigned h){
+    for(unsigned j=0;j<h;j++){
+        const uint16_t *src=logical[(y+j)*272/480];
+        uint32_t *dst=tile+j*w;
+        for(unsigned i=0;i<w;i++){
+            unsigned color=rgb(src[(x+i)*3/5]);
+            native[y+j][x+i]=dst[i]=color;
+        }
+    }
+    __real_h3_put_box(dc,x,y,w,h,tile);
+}
+#define JOY(k) (1u<<RETRO_DEVICE_ID_JOYPAD_##k)
+int __wrap_h3_put_box(unsigned dc,int x,int y,int w,int h,const uint32_t *pixels){
+    if(pixels==center && dirty_keys){
+        unsigned keys=dirty_keys;
+        dirty_keys=0;
+        if(keys&(JOY(UP)|JOY(DOWN)|JOY(LEFT)|JOY(RIGHT)))button_box(dc,0,230,160,160);
+        if(keys&(JOY(SELECT)|JOY(START)))button_box(dc,0,420,160,56);
+        if(keys&JOY(A))button_box(dc,700,244,100,80);
+        if(keys&JOY(B))button_box(dc,640,316,160,84);
+        if(keys&(1u<<16))button_box(dc,700,20,100,84);
+    }
+    return __real_h3_put_box(dc,x,y,w,h,pixels);
+}
 int h3_present_game(const void *data,size_t pitch,unsigned w,unsigned h,unsigned controls,int mode){
     static unsigned last_controls,last_w,last_h;
     static int checked;
     if(!checked){
         mxu=mxu_probe();checked=1;
-        h1_diag("VIDEO_V6 mxu=%d ipu=0",mxu);
+        h1_diag("VIDEO_V8 mxu=%d ipu=0",mxu);
     }
     if(mode>H1_SCALE_ASPECT)return h3_present_full();
+    if(count)game_labels=count;
+    else count=game_labels;
     unsigned n=mode==H1_SCALE_NATIVE?2:3;
     unsigned width=n*w,height=n*h,x=(800-width)/2,y=(480-height)/2;
-    int partial=cached && n==2 && last_controls==controls && last_w==w && last_h==h;
-    cached=n==2;last_controls=controls;last_w=w;last_h=h;
-    if(!partial)background();
+    int same=cached==(int)n && last_w==w && last_h==h;
+    int partial=same && n==2;
+    unsigned changes=last_controls^controls;
+    dirty_keys=0;
+    if(partial && changes){
+        H3DisplayCheck check;
+        h3_display_check(&check);
+        if(check.status==1)dirty_keys=changes;
+        else partial=0; /* clipped PutBox requires the full SDK fallback */
+    }
+    cached=n;last_controls=controls;last_w=w;last_h=h;
+    if(!partial && !(same && n==3 && !changes))background();
     unsigned stride=partial?width:800;
+    int remember=partial && !(((uintptr_t)data|pitch)&3) &&
+                 (w==240 || w==160) && h<=160;
+    if(!remember)rows_valid=0;
     for(unsigned i=0;i<h;i++){
         const uint16_t *src=(const uint16_t *)((const uint8_t *)data+i*pitch);
         uint32_t *dst=partial?center+n*i*width:&native[y+n*i][x];
+        if(remember && unchanged_row(src,i,w)){++reused;continue;}
+        ++converted;
         integer_row(src,dst,w,n);
         for(unsigned j=1;j<n;j++)memcpy(dst+j*stride,dst,width*sizeof(*dst));
     }
+    rows_valid=remember;
     if(x<160)for(unsigned i=y;i<y+height;i++){
         overlay(i,x,160);
         overlay(i,640,800-x);

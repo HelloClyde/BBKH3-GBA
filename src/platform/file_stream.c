@@ -33,7 +33,9 @@ RFILE *filestream_open(const char *path, unsigned mode, unsigned hints)
     s = (RFILE *)malloc(sizeof(*s));
     if (!s) { h3_close(f); return 0; }
     s->handle = f; s->size = size; s->position = 0; s->reads = s->seeks = 0;
-    h1_loading_size((size_t)size < 2u*1024u*1024u ? (size_t)size : 2u*1024u*1024u);
+    extern unsigned gamepak_buffer_count;
+    size_t bytes=gamepak_buffer_count*1024u*1024u;
+    h1_loading_size((size_t)size<bytes?(size_t)size:bytes);
     h1_diag("ROM_STREAM_READY stream=%p bytes=%d", s, size);
     return s;
 }
@@ -47,6 +49,7 @@ int64_t filestream_seek(RFILE *s, int64_t offset, int origin)
     else if (origin == RETRO_VFS_SEEK_POSITION_CURRENT) whence = H3_SEEK_CUR;
     else if (origin == RETRO_VFS_SEEK_POSITION_END) whence = H3_SEEK_END;
     else return -1;
+    if(whence==H3_SEEK_SET && offset==s->position)return offset;
     ++s->seeks; trace = h1_diag_is_verbose() && (s->seeks <= 16 || s->seeks % 128 == 0);
     if (trace) h1_diag("ROM_SEEK_BEGIN n=%u offset=%d origin=%d", s->seeks, (int)offset, whence);
     h1_profile_push(HP_ROM_IO);

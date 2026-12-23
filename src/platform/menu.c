@@ -163,7 +163,7 @@ static void draw(int page,int cursor,int capture,const char *status,const input_
         }
         else {
             if (i==0) snprintf(label,sizeof label,"画面：%s",modes[s->scale]);
-            if (i==1) snprintf(label,sizeof label,"跳帧：%d（0 为关闭）",s->skip);
+            if (i==1) snprintf(label,sizeof label,"跳帧：%s",s->skip==1?(c->gba && c->sound?"自动 1-2":"1"):s->skip==2?"2":"关闭");
             if (i==2) title="恢复默认显示";
             if (i==3) title="返回";
         }

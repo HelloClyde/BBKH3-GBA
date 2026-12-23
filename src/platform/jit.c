@@ -49,7 +49,7 @@ int h1_jit_active(void)
 void h1_jit_report(void)
 {
     extern int dynarec_enable;
-    h1_diag("JIT_STATE enabled=%d cache=%p bytes=%u",dynarec_enable,cache,capacity);
+    h1_diag("JIT_STATE enabled=%d cache=%p bytes=%u syncs=%u",dynarec_enable,cache,capacity,publishes);
 }
 
 void h1_jit_cache_sync(void *start, void *end)

@@ -8,12 +8,13 @@ static H3Pcm *stream;
 static unsigned rate, phase, used, volume=100;
 static int32_t accumulator[2];
 static int16_t pending[4096][2];
-static unsigned dropped,sent,peak;
+static unsigned dropped,sent,peak,busy,high,waits;
 
 void gba_audio_report(void)
 {
     h1_diag("AUDIO_V3 open=%d sent=%u peak=%u buffered=%u dropped=%u",
             stream!=0,sent,peak,used,dropped);
+    h1_diag("PCM_V7 busy=%u max_pending=%u waits=%u",busy,high,waits);
 }
 
 void gba_audio_set_volume(unsigned percent)
@@ -40,7 +41,7 @@ void gba_audio_flush(void)
 {
     while (stream && used>=4) {
         size_t n=h3_pcm_write(stream,&pending[0][0],used);
-        if (!n) break;
+        if (!n){++busy;break;}
         sent+=n;
         used-=n;
         memmove(pending,pending+n,used*sizeof(*pending));
@@ -66,7 +67,12 @@ size_t gba_audio_write(const int16_t *stereo, size_t frames)
 {
     size_t i;
     if (!stream || !stereo) return frames;
-    gba_audio_flush();
+    if(used>=4)gba_audio_flush();
+    /* Only wait on sustained backpressure, never on an empty queue. */
+    for(unsigned k=0;used>=768 && k<3;k++){
+        h3_sleep_ms(4);++waits;
+        gba_audio_flush();
+    }
     /* Match the native media player. Keep both channels and fractional phase. */
     for (i = 0; i < frames; ++i) {
         unsigned remaining = OUTPUT_RATE;
@@ -81,6 +87,9 @@ size_t gba_audio_write(const int16_t *stereo, size_t frames)
             }
         }
     }
+    if(used>high)high=used;
+    /* gpSP invokes this callback before the expensive screen update. */
+    gba_audio_flush();
     return frames;
 }
 void gba_audio_close(void)
@@ -91,7 +100,7 @@ void gba_audio_close(void)
         stream=NULL;
         h1_diag("AUDIO_CLOSE dropped=%u",dropped);
     }
-    used=phase=dropped=sent=peak=0;
+    used=phase=dropped=sent=peak=busy=high=waits=0;
     accumulator[0]=accumulator[1]=0;
 }
 void gba_audio_pause(void) { gba_audio_close(); }

@@ -34,7 +34,7 @@ jobs:
           $bin = ./vendor/h3-sdk/scripts/setup-toolchain.ps1
           python -B tools/build.py --toolchain "$bin"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          foreach ($test in 'make_test_rom', 'integer_lcd', 'mxu_row', 'smoke_bua') {
+          foreach ($test in 'make_test_rom', 'integer_lcd', 'mxu_row', 'smoke_bua', 'pressure') {
             python -B "tests/$test.py"
             if ($LASTEXITCODE) { exit $LASTEXITCODE }
           }

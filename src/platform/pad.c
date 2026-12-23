@@ -9,6 +9,9 @@ enum { DP_X=48, DP_Y=176, ARM=42, HALF=14, AUX_Y=239,
        AX=444, AY=161, BX=407, BY=202, PX=444, PY=35, RADIUS=21 };
 enum { NONE, DIRECTION, AUXILIARY, ACTION, PAUSE_TAP };
 enum { LABEL_B, LABEL_A, LABEL_PAUSE };
+unsigned pad_pause_active(const input_state *s){
+    return s->contacts[0].group==PAUSE_TAP || s->contacts[1].group==PAUSE_TAP;
+}
 static save_store settings;
 static uint32_t show_right;
 
@@ -94,6 +97,7 @@ void pad_poll(input_state *s,int event)
     if (!a->group) return;
     pad_contact *p=a;
     if (b->group && square(x-b->x)+square(y-b->y)<square(x-a->x)+square(y-a->y)) p=b;
+    if (event==12 && x==p->x && y==p->y) return;
     pad_contact next=locate(x,y,p->group);
     if (event==8) {
         if (next.group==PAUSE_TAP) s->pause_requested=1;

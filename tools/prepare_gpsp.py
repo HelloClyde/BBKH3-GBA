@@ -79,12 +79,30 @@ def prepare(source: Path, output: Path, jit=False):
     profile_wrapper('video.cc', 'void update_scanline(void)', 'update_scanline', 'HP_RENDER')
     profile_wrapper('sound.c', 'void render_gbc_sound()', 'render_gbc_sound', 'HP_MIX')
     profile_wrapper('libretro/libretro.c', 'static void audio_run(void)', 'audio_run', 'HP_MIX')
+    # Keep the original minimum and leave a contiguous reserve for JIT,
+    # save states and frontend allocations before growing the ROM cache.
+    replace('gba_memory.c', '  while (gamepak_buffer_count < ROM_BUFFER_SIZE)\n  {',
+            '  void *reserve = NULL;\n'
+            '  while (gamepak_buffer_count < 12)\n  {\n'
+            '    if (gamepak_buffer_count == ROM_BUFFER_SIZE) {\n'
+            '      reserve = malloc(6 * 1024 * 1024);\n'
+            '      if (!reserve) break;\n'
+            '    }')
+    replace('gba_memory.c', '  // Initialize the memory map structure',
+            '  if (reserve) free(reserve);\n'
+            '  // Initialize the memory map structure')
     if not jit:
         return output
     replace('cpu_threaded.c',
             '    __builtin___clear_cache(baseaddr, endptr);',
             '    extern void h1_jit_cache_sync(void *, void *);\n'
             '    h1_jit_cache_sync(baseaddr, endptr);')
+    # Both H3 services act on the whole cache. One pair covers both
+    # regions when a single lookup generated RAM and ROM code together.
+    replace('cpu_threaded.c', '        last_rom_translation_ptr = rom_translation_ptr;\n    }\n    if (last_ram_translation_ptr',
+            '        last_rom_translation_ptr = rom_translation_ptr;\n'
+            '        last_ram_translation_ptr = ram_translation_ptr;\n'
+            '        return;\n    }\n    if (last_ram_translation_ptr')
     # init_emitter writes the MIPS memory handlers below the watermark.
     # Keep the sync cursor at the cache base set by init_dynarec_caches,
     # so the first BIOS translation publishes the handlers as well.

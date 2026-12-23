@@ -136,7 +136,7 @@ def main():
     renames.write_text("".join(f"{s} h1gb_{s}\n" for s in sorted(symbols)), encoding="ascii")
     for obj in gb_objects: run([objcopy, "--redefine-syms", renames, obj])
     elf = build / "H3GBA.elf"
-    run([gcc, *flags, "-nostdlib", "-Wl,--build-id=none", "-Wl,--gc-sections",
+    run([gcc, *flags, "-nostdlib", "-Wl,--build-id=none", "-Wl,--gc-sections", "-Wl,--wrap=h3_put_box",
          f"-Wl,-T,{SDK / 'runtime/h3.ld'}", f"-Wl,-Map,{build / 'H3GBA.map'}",
          "-o", elf, *objects, "-lgcc"])
     sys.path.insert(0, str(SDK))
